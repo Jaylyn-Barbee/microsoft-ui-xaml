@@ -205,6 +205,11 @@ struct Entry
     {  
         WriteLine("#include \"" + type.Name + ".properties.h\"");
     }
+
+    // TableView's cell-tooltip ownership property is registered lazily outside the generated
+    // TableViewProperties, so the generated file owns its include as well as the clear call below --
+    // otherwise the generated header would only compile when its includer happened to add it first.
+    WriteLine("#include \"TableViewToolTipHelpers.h\"");
     
     // The Tabular controls DLL hosts only TableView + its primitives; the MUXC-only helpers
     // (AutoSuggestBoxHelper / ComboBoxHelper / RecyclePool / RevealBrush) that the full MUXC
@@ -224,6 +229,11 @@ namespace {
         
         // The Tabular controls DLL hosts only TableView + its primitives; the MUXC-only helpers
         // (AutoSuggestBoxHelper / ComboBoxHelper / RecyclePool / RevealBrush) are intentionally omitted.
+        //
+        // TableView's cell-tooltip ownership property is registered lazily outside the generated
+        // TableViewProperties, so it needs clearing here too or a XAML re-init would keep handing
+        // out a registration from the dead core.
+        WriteLine("TableViewDetails::ClearCellToolTipProperties();");
     });
     WriteLine("");
 #>

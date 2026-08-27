@@ -4,6 +4,9 @@
 #include "pch.h"
 #include "common.h"
 #include "TableViewRow.h"
+#include "TableViewAutomationHelpers.h"
+#include "TableViewToolTipHelpers.h"
+#include "TableViewCellToolTipRequestedEventArgs.h"
 #include "TableView.h"
 #include "TableViewColumn.h"
 #include "TableViewCellsPanel.h"
@@ -284,13 +287,9 @@ void TableViewRow::OnDataContextChanged(
     // On recycle ItemsRepeater updates the row's DataContext; cells pick up the new item reactively
     // via inheritance (they are not restamped). RebuildCells is still called so index-dependent visuals
     // (alternating-row banding, frozen pinning) refresh for the new position. Guard against re-entry
-    // from child DataContext propagation.
-    if (m_isRebuildingCells)
-    {
-        return;
-    }
-    RebuildCells();
-}
+    // Guarded by RebuildCells, which owns the re-entry policy for both rebuilds and the tooltip
+    // pass; a bare guard here would drop the request instead of recording it.
+    RebuildCells();}
 
 void TableViewRow::OnColumnsVectorChanged(
     const winrt::IObservableVector<winrt::TableViewColumn>& /*sender*/,
@@ -546,19 +545,71 @@ void TableViewRow::InvalidateCells()
 
 void TableViewRow::RebuildCells()
 {
+    // The tooltip pass reaches app code, so it must not run under the re-entry guard: a handler
+    // that replaces Columns re-enters here, and a swallowed rebuild would leave the row empty with
+    // nothing queued to retry it.
+    auto strongThis = get_strong();
+
+    if (m_isRebuildingCells || m_isRefreshingCellToolTips)
+    {
+        RebuildCellsCore();
+        return;
+    }
+
+    // One rebuild, plus replays for app code that mutates the row from a tooltip handler; the
+    // tooltip pass itself can queue one, so it runs inside the drain. Beyond the cap the app is
+    // livelocking the UI thread, so the request is dropped with a diagnostic rather than spun on.
+    constexpr int c_maxRebuildDrainPasses = 3;
+    for (int pass = 0; pass < c_maxRebuildDrainPasses; ++pass)
+    {
+        m_rebuildCellsPending = false;
+        RebuildCellsCore();
+
+        // Contained here rather than at the raise: this runs from framework callbacks
+        // (OnApplyTemplate, OnDataContextChanged, the repeater's measure pass), where letting an app
+        // handler's exception cross back into XAML is a fail-fast rather than a recoverable error.
+        try
+        {
+            RefreshCellToolTips();
+        }
+        catch (...)
+        {
+            TVDiag::LogRetailF(L"[TableViewRow] CellToolTipRequested handler threw (HRESULT 0x%08X). Continuing.",
+                static_cast<unsigned int>(winrt::to_hresult()));
+        }
+
+        if (!m_rebuildCellsPending)
+        {
+            break;
+        }
+    }
+
+    if (m_rebuildCellsPending)
+    {
+        TVDiag::LogRetailF(L"[TableViewRow] Dropping a pending cell rebuild after %d drain passes.",
+            c_maxRebuildDrainPasses);
+        m_rebuildCellsPending = false;
+    }
+}
+
+void TableViewRow::RebuildCellsCore()
+{
     auto host = m_cellsHost.get();
     if (!host)
     {
         return;
     }
 
-    // Re-entry guard. See OnDataContextChanged.
-    if (m_isRebuildingCells)
+    // Re-entry guard. See OnDataContextChanged. A request that arrives while we are rebuilding, or
+    // while the tooltip pass is calling into app code, is recorded rather than dropped: rebuilding
+    // mid-pass would detach the very wrappers that pass is still applying tooltips to.
+    if (m_isRebuildingCells || m_isRefreshingCellToolTips)
     {
+        m_rebuildCellsPending = true;
         return;
     }
     m_isRebuildingCells = true;
-    // Synchronous RAII guard: captures this only until RebuildCells returns.
+    // Synchronous RAII guard: captures this only until RebuildCellsCore returns.
     auto rebuildGuard = wil::scope_exit([this]() { m_isRebuildingCells = false; });
 
     auto owner = GetOwningTableView();
@@ -794,6 +845,140 @@ void TableViewRow::RebuildCells()
 
     RefreshGridLines();
     RefreshRowBackground();
+}
+
+void TableViewRow::RefreshCellToolTips()
+{
+    // The guard lives here, not at the caller: this is the function that calls into app code, and it
+    // has more than one entry point (cell rebuild, and TableView::InvalidateCellToolTips). A handler
+    // that triggers either one re-enters, and without this it would recurse until the stack died.
+    if (m_isRefreshingCellToolTips)
+    {
+        return;
+    }
+
+    auto const host = m_cellsHost.get();
+    if (!host)
+    {
+        return;
+    }
+
+    auto strongThis = get_strong();
+    m_isRefreshingCellToolTips = true;
+    auto refreshGuard = wil::scope_exit([this]() { m_isRefreshingCellToolTips = false; });
+
+    auto const owner = GetOwningTableView();
+    // Recycled out: the row keeps its cells for the next prepare, but an owned tooltip can hold
+    // app-supplied content, so release it rather than pinning it in the pool.
+    if (!owner)
+    {
+        ClearOwnedCellToolTips(host);
+        return;
+    }
+
+    auto const ownerImpl = winrt::get_self<TableView>(owner);
+
+    // Opt-in: with no handler this costs one event_source test per row and allocates nothing --
+    // unless a previous pass left tooltips behind, in which case they must be retracted or a
+    // recycled cell would keep showing the previous item's text.
+    if (!ownerImpl->HasCellToolTipHandler())
+    {
+        if (m_hasOwnedCellToolTips)
+        {
+            ClearOwnedCellToolTips(host);
+        }
+        return;
+    }
+
+    // The raise reaches app code, which may mutate Columns or the cell children, so the targets are
+    // snapshotted first rather than walking the live collection. The scratch vector is moved into a
+    // local so a nested pass cannot clear it while this one iterates; the capacity is handed back.
+    auto targets = std::move(m_toolTipTargets);
+    targets.clear();
+    auto const children = host.Children();
+    const uint32_t count = children.Size();
+    targets.reserve(count);
+    auto const editingWrapper = m_editingCellWrapper.get();
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        // Target the wrapper, not the display element: the wrapper fills the cell, so the whole
+        // cell is the hover target, and it is also the UIA cell node.
+        auto const cellWrapper = children.GetAt(i).try_as<winrt::Border>();
+        if (!cellWrapper)
+        {
+            continue;
+        }
+
+        // An open editor owns its cell: a tooltip over a live text box is noise. Retract rather
+        // than skip -- skipping would leave an enabled tooltip behind that no later pass clears.
+        if (cellWrapper == editingWrapper)
+        {
+            TableViewDetails::ClearOwnedToolTip(cellWrapper);
+            continue;
+        }
+
+        if (auto const column = GetCellOwningColumn(cellWrapper))
+        {
+            targets.emplace_back(column, cellWrapper);
+        }
+    }
+
+    // Commit the ownership flag and hand the buffer back on every exit, including the exception path
+    // -- a handler is allowed to throw, and a row that has tooltips must know to clear them later.
+    bool anyOwned = false;
+    auto passGuard = wil::scope_exit([&]()
+        {
+            m_hasOwnedCellToolTips = anyOwned;
+            targets.clear();
+            m_toolTipTargets = std::move(targets);
+        });
+
+    auto const dataItem = ownerImpl->UnwrapEditingDataItem(DataContext());
+    for (auto const& target : targets)
+    {
+        auto const args = ownerImpl->RaiseCellToolTipRequested(target.first, dataItem);
+        auto const content = args->Content();
+
+        try
+        {
+            // Contained separately from the raise -- a handler's own exception propagates, but
+            // app-supplied content may be an already-parented element, which throws on assignment.
+            // The UIA text is only needed to suppress a duplicate announcement, so it is resolved
+            // lazily rather than for every cell including the ones with no tooltip.
+            const bool owned = content
+                ? TableViewDetails::SetOwnedToolTip(
+                    target.second,
+                    content,
+                    GetCellValueTextFromWrapper(target.second),
+                    args->ToolTipHelpText(),
+                    winrt::PlacementMode::Mouse)
+                : (TableViewDetails::ClearOwnedToolTip(target.second), false);
+
+            anyOwned = anyOwned || owned;
+        }
+        catch (...)
+        {
+            // Assume the element still holds something: the row must revisit it rather than skip it.
+            anyOwned = true;
+            TVDiag::LogRetailF(L"[TableViewRow] Applying CellToolTipRequested content failed (HRESULT 0x%08X).",
+                static_cast<unsigned int>(winrt::to_hresult()));
+        }
+    }
+}
+
+void TableViewRow::ClearOwnedCellToolTips(const winrt::Panel& host)
+{
+    auto const children = host.Children();
+    const uint32_t count = children.Size();
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (auto const cellWrapper = children.GetAt(i).try_as<winrt::Border>())
+        {
+            TableViewDetails::ClearOwnedToolTip(cellWrapper);
+        }
+    }
+
+    m_hasOwnedCellToolTips = false;
 }
 
 // Installs a generated display element as a cell's content, including the ContentPresenter wiring a
@@ -1076,6 +1261,10 @@ void TableViewRow::EndCellEdit(winrt::TableViewEditAction action)
     m_editingCellWrapper.set(nullptr);
     m_editingElement.set(nullptr);
     m_editingDisplayElement.set(nullptr);
+
+    // The tooltip pass retracts the editing cell's tooltip while the editor is open; nothing else
+    // brings it back, so re-resolve now that the cell is a display cell again.
+    RefreshCellToolTips();
 }
 
 void TableViewRow::AbandonCellEdit()

@@ -24,6 +24,9 @@ public:
     void GridLinesVisibility(winrt::TableViewGridLinesVisibility const& value);
     winrt::TableViewGridLinesVisibility GridLinesVisibility();
 
+    void GroupHeaderTemplate(winrt::DataTemplate const& value);
+    winrt::DataTemplate GroupHeaderTemplate();
+
     void HeadersVisibility(winrt::TableViewHeadersVisibility const& value);
     winrt::TableViewHeadersVisibility HeadersVisibility();
 
@@ -50,6 +53,7 @@ public:
     static winrt::DependencyProperty DensityProperty() { return s_DensityProperty; }
     static winrt::DependencyProperty EmptyTemplateProperty() { return s_EmptyTemplateProperty; }
     static winrt::DependencyProperty GridLinesVisibilityProperty() { return s_GridLinesVisibilityProperty; }
+    static winrt::DependencyProperty GroupHeaderTemplateProperty() { return s_GroupHeaderTemplateProperty; }
     static winrt::DependencyProperty HeadersVisibilityProperty() { return s_HeadersVisibilityProperty; }
     static winrt::DependencyProperty IsReadOnlyProperty() { return s_IsReadOnlyProperty; }
     static winrt::DependencyProperty ItemsSourceProperty() { return s_ItemsSourceProperty; }
@@ -63,6 +67,7 @@ public:
     static GlobalDependencyProperty s_DensityProperty;
     static GlobalDependencyProperty s_EmptyTemplateProperty;
     static GlobalDependencyProperty s_GridLinesVisibilityProperty;
+    static GlobalDependencyProperty s_GroupHeaderTemplateProperty;
     static GlobalDependencyProperty s_HeadersVisibilityProperty;
     static GlobalDependencyProperty s_IsReadOnlyProperty;
     static GlobalDependencyProperty s_ItemsSourceProperty;
@@ -75,11 +80,14 @@ public:
     void BeginningEdit(winrt::event_token const& token);
     winrt::event_token CellEditEnding(winrt::TypedEventHandler<winrt::TableView, winrt::TableViewCellEditEndingEventArgs> const& value);
     void CellEditEnding(winrt::event_token const& token);
+    winrt::event_token CellToolTipRequested(winrt::TypedEventHandler<winrt::TableView, winrt::TableViewCellToolTipRequestedEventArgs> const& value);
+    void CellToolTipRequested(winrt::event_token const& token);
     winrt::event_token SelectionChanged(winrt::TypedEventHandler<winrt::TableView, winrt::SelectionChangedEventArgs> const& value);
     void SelectionChanged(winrt::event_token const& token);
 
     event_source<winrt::TypedEventHandler<winrt::TableView, winrt::TableViewBeginningEditEventArgs>> m_beginningEditEventSource;
     event_source<winrt::TypedEventHandler<winrt::TableView, winrt::TableViewCellEditEndingEventArgs>> m_cellEditEndingEventSource;
+    event_source<winrt::TypedEventHandler<winrt::TableView, winrt::TableViewCellToolTipRequestedEventArgs>> m_cellToolTipRequestedEventSource;
     event_source<winrt::TypedEventHandler<winrt::TableView, winrt::SelectionChangedEventArgs>> m_selectionChangedEventSource;
 
     static void EnsureProperties();

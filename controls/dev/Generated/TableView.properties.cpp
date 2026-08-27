@@ -18,6 +18,7 @@ GlobalDependencyProperty TableViewProperties::s_ColumnsProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_DensityProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_EmptyTemplateProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_GridLinesVisibilityProperty{ nullptr };
+GlobalDependencyProperty TableViewProperties::s_GroupHeaderTemplateProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_HeadersVisibilityProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_IsReadOnlyProperty{ nullptr };
 GlobalDependencyProperty TableViewProperties::s_ItemsSourceProperty{ nullptr };
@@ -29,6 +30,7 @@ GlobalDependencyProperty TableViewProperties::s_SelectionModeProperty{ nullptr }
 TableViewProperties::TableViewProperties()
     : m_beginningEditEventSource{static_cast<TableView*>(this)}
     , m_cellEditEndingEventSource{static_cast<TableView*>(this)}
+    , m_cellToolTipRequestedEventSource{static_cast<TableView*>(this)}
     , m_selectionChangedEventSource{static_cast<TableView*>(this)}
 {
     EnsureProperties();
@@ -90,6 +92,17 @@ void TableViewProperties::EnsureProperties()
                 false /* isAttached */,
                 ValueHelper<winrt::TableViewGridLinesVisibility>::BoxValueIfNecessary(winrt::TableViewGridLinesVisibility::All),
                 winrt::PropertyChangedCallback(&OnGridLinesVisibilityPropertyChanged));
+    }
+    if (!s_GroupHeaderTemplateProperty)
+    {
+        s_GroupHeaderTemplateProperty =
+            InitializeDependencyProperty(
+                L"GroupHeaderTemplate",
+                winrt::name_of<winrt::DataTemplate>(),
+                winrt::name_of<winrt::TableView>(),
+                false /* isAttached */,
+                ValueHelper<winrt::DataTemplate>::BoxedDefaultValue(),
+                nullptr);
     }
     if (!s_HeadersVisibilityProperty)
     {
@@ -177,6 +190,7 @@ void TableViewProperties::ClearProperties()
     s_DensityProperty = nullptr;
     s_EmptyTemplateProperty = nullptr;
     s_GridLinesVisibilityProperty = nullptr;
+    s_GroupHeaderTemplateProperty = nullptr;
     s_HeadersVisibilityProperty = nullptr;
     s_IsReadOnlyProperty = nullptr;
     s_ItemsSourceProperty = nullptr;
@@ -331,6 +345,19 @@ winrt::TableViewGridLinesVisibility TableViewProperties::GridLinesVisibility()
     return ValueHelper<winrt::TableViewGridLinesVisibility>::CastOrUnbox(static_cast<TableView*>(this)->GetValue(s_GridLinesVisibilityProperty));
 }
 
+void TableViewProperties::GroupHeaderTemplate(winrt::DataTemplate const& value)
+{
+    [[gsl::suppress(con)]]
+    {
+    static_cast<TableView*>(this)->SetValue(s_GroupHeaderTemplateProperty, ValueHelper<winrt::DataTemplate>::BoxValueIfNecessary(value));
+    }
+}
+
+winrt::DataTemplate TableViewProperties::GroupHeaderTemplate()
+{
+    return ValueHelper<winrt::DataTemplate>::CastOrUnbox(static_cast<TableView*>(this)->GetValue(s_GroupHeaderTemplateProperty));
+}
+
 void TableViewProperties::HeadersVisibility(winrt::TableViewHeadersVisibility const& value)
 {
     [[gsl::suppress(con)]]
@@ -440,6 +467,16 @@ winrt::event_token TableViewProperties::CellEditEnding(winrt::TypedEventHandler<
 void TableViewProperties::CellEditEnding(winrt::event_token const& token)
 {
     m_cellEditEndingEventSource.remove(token);
+}
+
+winrt::event_token TableViewProperties::CellToolTipRequested(winrt::TypedEventHandler<winrt::TableView, winrt::TableViewCellToolTipRequestedEventArgs> const& value)
+{
+    return m_cellToolTipRequestedEventSource.add(value);
+}
+
+void TableViewProperties::CellToolTipRequested(winrt::event_token const& token)
+{
+    m_cellToolTipRequestedEventSource.remove(token);
 }
 
 winrt::event_token TableViewProperties::SelectionChanged(winrt::TypedEventHandler<winrt::TableView, winrt::SelectionChangedEventArgs> const& value)

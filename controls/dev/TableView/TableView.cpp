@@ -8,6 +8,7 @@
 #include "TableViewRow.h"
 #include "TableViewCellsPanel.h"
 #include "TableViewAutomationPeer.h"
+#include "TableViewCellToolTipRequestedEventArgs.h"
 #include "RuntimeProfiler.h"
 #include "TVDiag.h"
 
@@ -1130,6 +1131,59 @@ void TableView::OnRowElementPrepared(
     }
 }
 
+winrt::com_ptr<TableViewCellToolTipRequestedEventArgs> TableView::RaiseCellToolTipRequested(
+    const winrt::TableViewColumn& column,
+    const winrt::IInspectable& item)
+{
+    // Handler exceptions are deliberately NOT swallowed: every other event on this control lets
+    // them propagate so the XAML core surfaces them, and a silently missing tooltip on some rows is
+    // far harder to diagnose than the crash.
+    auto args = winrt::make_self<TableViewCellToolTipRequestedEventArgs>(item, column);
+    m_cellToolTipRequestedEventSource(*this, *args);
+    return args;
+}
+
+void TableView::InvalidateCellToolTips()
+{
+    // Deferred rather than raising here: this is public, so an app can call it from inside its own
+    // CellToolTipRequested handler, and raising synchronously would re-enter the pass and walk the
+    // repeater's live children while app code is mutating them. Coalesces a burst into one pass,
+    // matching LinedFlowLayout::InvalidateItemsInfo.
+    if (m_cellToolTipRefreshQueued)
+    {
+        return;
+    }
+
+    auto dispatcher = DispatcherQueue();
+    if (!dispatcher)
+    {
+        RefreshCellToolTipsOnRealizedRows();
+        return;
+    }
+
+    m_cellToolTipRefreshQueued = true;
+    auto weakThis = get_weak();
+    if (!dispatcher.TryEnqueue([weakThis]()
+        {
+            if (auto strongThis = weakThis.get())
+            {
+                strongThis->m_cellToolTipRefreshQueued = false;
+                strongThis->RefreshCellToolTipsOnRealizedRows();
+            }
+        }))
+    {
+        m_cellToolTipRefreshQueued = false;
+        RefreshCellToolTipsOnRealizedRows();
+    }
+}
+
+void TableView::RefreshCellToolTipsOnRealizedRows()
+{
+    ForEachRealizedRow([](winrt::TableViewRow const& row)
+        {
+            winrt::get_self<TableViewRow>(row)->RefreshCellToolTips();
+        });
+}
 void TableView::OnRowElementClearing(
     const winrt::ItemsRepeater& /*sender*/,
     const winrt::ItemsRepeaterElementClearingEventArgs& args)

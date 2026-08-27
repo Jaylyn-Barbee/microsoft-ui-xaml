@@ -445,6 +445,7 @@ Named to match `ItemsView`, which ships `Select` / `Deselect` / `IsSelected` ove
 
 | Event | Args | Description |
 |---|---|---|
+| `CellToolTipRequested` | `TableViewCellToolTipRequestedEventArgs` | Raised when a cell's tooltip is resolved — on realization, on cell rebuild, and on `InvalidateCellToolTips()`. May be raised repeatedly for the same cell and item, so handlers should be cheap and side-effect free. Opt-in: with no handler attached the control does no per-cell work. `InvalidateCellToolTips()` queues a coalesced re-resolve for every realized cell, for handlers attached after realization or when the underlying data changes. |
 | `SelectionChanged` | `SelectionChangedEventArgs` | Raised after the selection has settled. Reading `SelectedItem`, `SelectedIndex`, or a row's `IsSelected` inside the handler observes the new state. Replacing a selection raises **one** event carrying both the removed and the added item. |
 
 Selection is raised only for real changes: a re-select of the already-selected row, or an index shift caused by a collection reshape, does not raise `SelectionChanged`.
@@ -647,6 +648,7 @@ How an edit is being closed.
 |---|---|
 | `TableViewBeginningEditEventArgs` | `Item`, `Column` (read-only); `Cancel` (settable) |
 | `TableViewCellEditEndingEventArgs` | `Item`, `Column`, `EditAction` (read-only); `Cancel` (settable) |
+| `TableViewCellToolTipRequestedEventArgs` | `Item`, `Column` (read-only); `Content`, `ToolTipHelpText` (settable) |
 
 ## Selection event args
 
@@ -728,6 +730,15 @@ namespace Microsoft.UI.Xaml.Controls.Tabular
         Object Item { get; };
         Microsoft.UI.Xaml.Controls.Tabular.TableViewColumn Column { get; };
         Boolean Cancel;
+    };
+
+    [MUX_PREVIEW, webhosthidden]
+    runtimeclass TableViewCellToolTipRequestedEventArgs
+    {
+        Object Item { get; };
+        Microsoft.UI.Xaml.Controls.Tabular.TableViewColumn Column { get; };
+        Object Content { get; set; };
+        String ToolTipHelpText { get; set; };
     };
 
     [MUX_PREVIEW, webhosthidden]
@@ -837,6 +848,8 @@ namespace Microsoft.UI.Xaml.Controls.Tabular
         Boolean IsSelected(Int32 index);
         void DeselectAll();
 
+        event Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.Controls.Tabular.TableView, Microsoft.UI.Xaml.Controls.Tabular.TableViewCellToolTipRequestedEventArgs> CellToolTipRequested;
+        void InvalidateCellToolTips();
         event Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.Controls.Tabular.TableView, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs> SelectionChanged;
 
         static Microsoft.UI.Xaml.DependencyProperty ItemsSourceProperty { get; };

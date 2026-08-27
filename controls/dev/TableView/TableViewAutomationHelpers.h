@@ -50,3 +50,37 @@ inline std::optional<winrt::hstring> TryGetColumnHeaderString(winrt::TableViewCo
     }
     return std::nullopt;
 }
+
+// The text a realized cell reports to UIA: the generated TextBlock for a text column, otherwise the
+// standard UIA name of the column-generated content. Shared by TableViewCellAutomationPeer (which
+// composes it into the cell name) and the cell tooltip pass (which uses it to avoid publishing
+// HelpText that would make Narrator read the same string twice), so the two cannot drift.
+inline winrt::hstring GetCellValueTextFromWrapper(winrt::FrameworkElement const& cellWrapper)
+{
+    if (!cellWrapper)
+    {
+        return {};
+    }
+
+    winrt::FrameworkElement content{ nullptr };
+    if (auto const border = cellWrapper.try_as<winrt::Border>())
+    {
+        content = border.Child().try_as<winrt::FrameworkElement>();
+    }
+    if (!content)
+    {
+        content = cellWrapper;
+    }
+
+    if (auto const textBlock = content.try_as<winrt::TextBlock>())
+    {
+        return textBlock.Text();
+    }
+
+    if (auto const peer = winrt::FrameworkElementAutomationPeer::CreatePeerForElement(content))
+    {
+        return peer.GetName();
+    }
+
+    return {};
+}

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
 #pragma once
@@ -8,6 +8,9 @@
 
 #include "TableViewRow.g.h"
 #include "TableViewRow.properties.h"
+
+#include <utility>
+#include <vector>
 
 class TableViewRow :
     public ReferenceTracker<TableViewRow, winrt::implementation::TableViewRowT>,
@@ -55,6 +58,11 @@ public:
     void RefreshDensity();
     // Rebuild realized cells when column content changes at runtime.
     void RefreshCells();
+
+    // Internal: re-resolves this row's cell tooltips against its current data item. Raised outside
+    // the cell-rebuild re-entry guard because it calls into app code.
+    void RefreshCellToolTips();
+
     // Apply a column's current visibility to this row's matching cell (the row owns its cells,
     // so TableView asks the row instead of reaching into the row's cell panel). The visibility is
     // passed in (snapshotted once by the caller) so header and all rows apply the same value.
@@ -128,6 +136,9 @@ private:
         const winrt::Microsoft::UI::Xaml::DependencyPropertyChangedEventArgs& args);
 
     void RebuildCells();
+    // The guarded body. RebuildCells wraps it so the tooltip pass runs with the guard released.
+    void RebuildCellsCore();
+    void ClearOwnedCellToolTips(const winrt::Panel& host);
 
     // Coalesces a burst of Columns-collection changes into a single cell rebuild on the next
     // dispatcher tick (each realized row observes Columns, so N bulk edits would otherwise cost N
@@ -154,6 +165,16 @@ private:
 
     // Prevent DataContextChanged re-entry while RebuildCells updates child DCs.
     bool m_isRebuildingCells{ false };
+    // Set while the tooltip pass is running, so a nested RebuildCells from a handler rebuilds
+    // without starting another raise.
+    bool m_isRefreshingCellToolTips{ false };
+    // A rebuild requested while the guard was held; replayed once the guard drops.
+    bool m_rebuildCellsPending{ false };
+    // Whether any cell on this row currently carries a control-created tooltip. Lets the pass stay
+    // free when the feature is unused, while still retracting tooltips after the last handler goes.
+    bool m_hasOwnedCellToolTips{ false };
+    // Reused per pass so the virtualized path does not allocate on every recycle.
+    std::vector<std::pair<winrt::TableViewColumn, winrt::FrameworkElement>> m_toolTipTargets{};
 
     // Set while a coalesced RebuildCells is pending on the dispatcher (Columns-vector-changed burst).
     bool m_rebuildCellsQueued{ false };

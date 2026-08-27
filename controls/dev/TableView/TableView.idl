@@ -185,6 +185,29 @@ runtimeclass TableViewCellEditEndingEventArgs
     Boolean Cancel;
 };
 
+// Raised while a cell is being realized so the app can supply that cell's tooltip.
+// Opt-in: with no handler attached the control does no per-cell work.
+[MUX_PREVIEW]
+[webhosthidden]
+runtimeclass TableViewCellToolTipRequestedEventArgs
+{
+    // The data item of the row the cell belongs to.
+    Object Item { get; };
+
+    // The column of the cell being realized. Always non-null.
+    MU_XC_NAMESPACE.TableViewColumn Column { get; };
+
+    // Set by the handler to the tooltip content. Any non-null value is honoured, including a
+    // configured ToolTip (the way to override placement) or non-string content such as a panel;
+    // leaving it null (the default) means "no tooltip for this cell".
+    Object Content { get; set; };
+
+    // Accessible text for this cell's tooltip, surfaced as the cell's UIA HelpText. Set this when
+    // Content is not a string -- non-string content cannot be read by assistive technology, and
+    // the cell wrapper is not reachable from the app. String Content is used automatically.
+    String ToolTipHelpText { get; set; };
+};
+
 [MUX_PREVIEW]
 [webhosthidden]
 unsealed runtimeclass TableViewTextColumn : TableViewColumn
@@ -444,6 +467,20 @@ unsealed runtimeclass TableView : Microsoft.UI.Xaml.Controls.Control
     void DeselectAll();
 
     event Windows.Foundation.TypedEventHandler<MU_XC_NAMESPACE.TableView, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs> SelectionChanged;
+
+    // ----- Tooltips -----
+    // Raised when a cell's tooltip is resolved -- on realization, on cell rebuild, and on
+    // InvalidateCellToolTips. May be raised repeatedly for the same cell and item, so handlers
+    // should be cheap and free of side effects. Handlers set args.Content; any non-null content
+    // produces the tooltip. A tooltip set inside a cell's own content template opens over that
+    // content, and the control's cell tooltip covers the rest of the cell. Not raised when no
+    // handler is attached; handlers added or removed after rows are realized take effect as those
+    // rows are re-realized, or on the next InvalidateCellToolTips.
+    event Windows.Foundation.TypedEventHandler<MU_XC_NAMESPACE.TableView, MU_XC_NAMESPACE.TableViewCellToolTipRequestedEventArgs> CellToolTipRequested;
+
+    // Re-raises CellToolTipRequested for every realized cell. Call after attaching a handler to a
+    // TableView whose rows are already realized, or when the data behind the tooltips changes.
+    void InvalidateCellToolTips();
 
     static Microsoft.UI.Xaml.DependencyProperty ItemsSourceProperty { get; };
     static Microsoft.UI.Xaml.DependencyProperty ColumnsProperty { get; };

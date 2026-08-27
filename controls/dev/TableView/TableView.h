@@ -66,6 +66,8 @@ struct TableViewResourceCache
     double lastFrozenColumnsHorizontalOffset{ 0.0 };
 };
 
+class TableViewCellToolTipRequestedEventArgs;
+
 class TableView :
     public ReferenceTracker<TableView, winrt::implementation::TableViewT>,
     public TableViewProperties
@@ -138,6 +140,19 @@ public:
 
     // Pin rebuilt rows immediately when leading-frozen columns are active.
     void PinFrozenColumnsForRow(const winrt::TableViewRow& row);
+
+    // Internal — true while at least one CellToolTipRequested handler is attached. Lets the cell
+    // realization path skip all per-cell tooltip work when nobody is listening.
+    bool HasCellToolTipHandler() const { return static_cast<bool>(m_cellToolTipRequestedEventSource); }
+
+    // Internal — raises CellToolTipRequested for one cell and returns the args the handler filled in.
+    winrt::com_ptr<TableViewCellToolTipRequestedEventArgs> RaiseCellToolTipRequested(
+        const winrt::TableViewColumn& column,
+        const winrt::IInspectable& item);
+
+    // Queues a coalesced tooltip re-resolve for every realized cell (public, from the IDL).
+    void InvalidateCellToolTips();
+    void RefreshCellToolTipsOnRealizedRows();
 
     // Requested by a cell panel (header/row) during measure when a realized cell's own measured width
     // changed (grow or shrink). Invalidates our measure synchronously so ResolveColumnWidths re-runs in
@@ -556,6 +571,8 @@ private:
     // Set while a coalesced RebuildHeaders is pending on the dispatcher; collapses a burst of column
     // changes into one rebuild. UI-thread only (all column callbacks arrive on the UI thread).
     bool m_rebuildHeadersQueued{ false };
+    // A coalesced cell-tooltip re-resolve is pending on the dispatcher (InvalidateCellToolTips).
+    bool m_cellToolTipRefreshQueued{ false };
 
     // Per-instance resource cache; replaces the former process-global map keyed by `this`.
     TableViewResourceCache m_resourceCache{};

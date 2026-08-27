@@ -75,6 +75,15 @@ Each item notes the MLP/v1 vs deferred status and the delivering PR.
 - Light / Dark / High Contrast theme tokens + inline fallbacks (`#29FFFFFF` dark gridline). — **PR2** (full self-themed Theme-XBF emission deferred)
 - Cell-level styling: custom cells via `TableViewTemplateColumn` + built-in text-cell defaults (left, vertically centered). A public per-column alignment/weight API — **deferred (PR3+)**.
 
+### Tooltips
+- Cell: opt-in via `CellToolTipRequested`; the app supplies content per cell on demand. No handler means no tooltip and no per-cell cost. Needed because text cells render with `CharacterEllipsis` and no wrapping, so over-wide values are otherwise unreadable.
+- Author precedence: a tooltip set inside a cell's own content template opens over that content; the control's tooltip covers the rest of the cell, and the control never touches a tooltip it did not attach.
+- Accessibility: the tooltip text is published as the cell's `AutomationProperties.HelpText` unless the cell already reports it, so the information is not pointer-only and is not announced twice. For content UIA cannot read the handler sets `ToolTipHelpText`, since the cell wrapper is not reachable from the app.
+- Recycling: a recycled row never shows a previous item's cell tooltip, including after the last handler is removed. `InvalidateCellToolTips()` queues a coalesced re-resolve of every realized cell when a handler is attached late or the underlying data changes.
+- Column-header and group-header tooltips are **deferred**: the header band is `IsHitTestVisible="False"` (`TableView.xaml`) so a header tooltip could never open, and grouping is not wired up on `main`. Both land with the work that makes those surfaces interactive.
+
+> Tooltips are **not** gated on text truncation. No WinUI control keys tooltips off `IsTextTrimmed`; the shipped pattern is to gate on a cheap content predicate (non-empty string) or an explicit opt-in.
+
 ### Accessibility (UIA)
 - Grid/Table peers; Row peer (`SelectionItem` + `GridItem`); ColumnHeader peer (`Invoke` → sort). — **PR2** read-only Grid/Table · **PR3** Selection + sort invoke
 - Narrator, keyboard navigation parity, sort announcements. — **PR2** nav · **PR3** sort
